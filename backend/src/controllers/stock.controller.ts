@@ -40,17 +40,12 @@ export async function findStock(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const visibleSiteIds =
-    user.role === "ADMINISTRATOR"
-      ? undefined
-      : user.assignedSites.map((site) => site.id);
   const sites = await prisma.site.findMany({
-    where: { active: true, ...(visibleSiteIds ? { id: { in: visibleSiteIds } } : {}) },
+    where: { active: true },
     orderBy: [{ type: "asc" }, { name: "asc" }],
   });
   const balances = await prisma.stockBalance.findMany({
     where: {
-      ...(visibleSiteIds ? { siteId: { in: visibleSiteIds } } : {}),
       batch: { medicineId: medicine.id },
     },
     include: { batch: true },
@@ -103,7 +98,6 @@ export async function getStockCard(req: Request, res: Response): Promise<void> {
   if (!medicineId || !siteId) {
     throw new ApiError(400, "VALIDATION_ERROR", "Medicine and site are required.");
   }
-  requireSiteAccess(siteId, user);
   const [medicine, site, movements] = await Promise.all([
     prisma.medicine.findFirst({ where: { id: medicineId } }),
     prisma.site.findFirst({ where: { id: siteId } }),
@@ -141,6 +135,12 @@ export async function getStockCard(req: Request, res: Response): Promise<void> {
 
 export async function reverseStockMovement(req: Request, res: Response): Promise<void> {
   const { movementId, reason } = req.body as { movementId: string; reason: string };
+  const original = await prisma.stockMovement.findUnique({
+    where: { id: movementId },
+    select: { siteId: true },
+  });
+  if (!original) throw new ApiError(404, "NOT_FOUND", "Stock movement entry not found.");
+  requireSiteAccess(original.siteId, req.user!);
   const movement = await reverseMovementTransaction({
     userId: req.user!.userId,
     movementId,
@@ -153,15 +153,12 @@ export async function getStockByProduct(req: Request, res: Response): Promise<vo
   const user = req.user!;
   const productId = typeof req.query.productId === "string" ? req.query.productId : "";
   if (!productId) throw new ApiError(400, "VALIDATION_ERROR", "productId is required.");
-  const visibleSiteIds =
-    user.role === "ADMINISTRATOR" ? undefined : user.assignedSites.map((site) => site.id);
   const medicine = await prisma.medicine.findFirst({ where: { id: productId } });
   if (!medicine) throw new ApiError(404, "NOT_FOUND", "Resource not found.");
 
   const balances = await prisma.stockBalance.findMany({
     where: {
       batch: { medicineId: productId },
-      ...(visibleSiteIds ? { siteId: { in: visibleSiteIds } } : {}),
     },
     include: { batch: true, site: true, rack: true },
     orderBy: [{ site: { name: "asc" } }, { batch: { expiryDate: "asc" } }],

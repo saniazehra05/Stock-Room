@@ -15,6 +15,7 @@ import {
 import { prisma, type PrismaTransactionClient } from "@/lib/prisma";
 import { ApiError } from "@/lib/auth";
 import { generateNextNumber, writeAuditLog } from "@/lib/audit";
+import { getCurrentOrganizationId } from "@/lib/tenant-context";
 import {
   allocateFefoBatches,
   canRoleApproveAdjustment,
@@ -22,6 +23,14 @@ import {
   evaluateTransferShortage,
   requiresAdminForAdjustment,
 } from "@/lib/business-rules";
+
+function requireOrganizationId(): string {
+  const organizationId = getCurrentOrganizationId();
+  if (!organizationId) {
+    throw new ApiError(500, "ORGANIZATION_CONTEXT_REQUIRED", "Organization context is required.");
+  }
+  return organizationId;
+}
 
 export async function applyStockDelta(
   tx: PrismaTransactionClient,
@@ -385,7 +394,12 @@ export async function receiveDeliveryTransaction(params: {
   return prisma.$transaction(async (tx) => {
     if (params.idempotencyKey) {
       const existing = await tx.goodsReceipt.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: requireOrganizationId(),
+            idempotencyKey: params.idempotencyKey,
+          },
+        },
       });
       if (existing) {
         return { deduplicated: true, receiptNumber: existing.receiptNumber };
@@ -583,7 +597,12 @@ export async function dispatchTransferTransaction(params: {
   return prisma.$transaction(async (tx) => {
     if (params.idempotencyKey) {
       const existing = await tx.transfer.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: requireOrganizationId(),
+            idempotencyKey: params.idempotencyKey,
+          },
+        },
       });
       if (existing) {
         return {
@@ -1038,7 +1057,12 @@ export async function createStockAdjustmentTransaction(params: {
   return prisma.$transaction(async (tx) => {
     if (params.idempotencyKey) {
       const existing = await tx.stockAdjustment.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: requireOrganizationId(),
+            idempotencyKey: params.idempotencyKey,
+          },
+        },
       });
       if (existing) return existing;
     }
@@ -1237,7 +1261,12 @@ export async function putBatchesOnReturnTransaction(params: {
   return prisma.$transaction(async (tx) => {
     if (params.idempotencyKey) {
       const existing = await tx.supplierReturn.findUnique({
-        where: { idempotencyKey: params.idempotencyKey },
+        where: {
+          organizationId_idempotencyKey: {
+            organizationId: requireOrganizationId(),
+            idempotencyKey: params.idempotencyKey,
+          },
+        },
       });
       if (existing) return existing;
     }

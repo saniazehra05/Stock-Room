@@ -43,14 +43,17 @@ export async function authenticateUser(
   const token = crypto.randomBytes(32).toString("hex");
   const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1000);
 
-  await prisma.session.create({
-    data: {
-      tokenHash: hashToken(token),
-      organizationId: organization.id,
-      userId: user.id,
-      activeSiteId,
-      expiresAt,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.session.deleteMany({ where: { userId: user.id } });
+    await tx.session.create({
+      data: {
+        tokenHash: hashToken(token),
+        organizationId: organization.id,
+        userId: user.id,
+        activeSiteId,
+        expiresAt,
+      },
+    });
   });
 
   return { user, token, expiresAt, organizationId: organization.id };

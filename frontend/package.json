@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/with-db.mjs \"npx next dev\"",
-    "build": "next build",
+    "build": "npm run db:generate && next build",
     "start": "node scripts/with-db.mjs \"npx next start\"",
     "lint": "next lint",
-    "db:generate": "prisma generate",
+    "db:generate": "prisma generate --schema ../backend/prisma/schema.prisma --generator frontendClient",
     "db:push": "node scripts/with-db.mjs \"npx prisma db push\"",
     "db:seed": "node scripts/with-db.mjs \"npx tsx prisma/seed.ts\"",
     "test:unit": "vitest run",
