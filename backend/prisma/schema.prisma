@@ -1,0 +1,890 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleCode {
+  ADMINISTRATOR
+  WAREHOUSE_MANAGER
+  STORE_MANAGER
+  PHARMACIST
+  STORE_STAFF
+}
+
+enum SiteType {
+  WAREHOUSE
+  STORE
+}
+
+enum ScheduleType {
+  NONE
+  H
+}
+
+enum MovementType {
+  RECEIPT
+  TRANSFER_OUT
+  TRANSFER_IN
+  ISSUE
+  COUNT_ADJUSTMENT
+  ADJUSTMENT
+  RETURN_OUT
+  REVERSAL
+}
+
+enum PurchaseOrderStatus {
+  OPEN
+  PART_DELIVERED
+  RECEIVED
+  CANCELLED
+}
+
+enum StockRequestStatus {
+  SUBMITTED
+  DISPATCHED
+  CLOSED
+}
+
+enum TransferStatus {
+  DRAFT
+  DISPATCHED
+  ON_THE_VAN
+  PARTIALLY_RECEIVED
+  SHORT_OPEN
+  RECEIVED
+  CLOSED
+}
+
+enum StockCountStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  RECOUNT_REQUESTED
+}
+
+enum StockCountItemStatus {
+  PENDING
+  APPROVED
+  RECOUNT_REQUESTED
+}
+
+enum AdjustmentReason {
+  DAMAGED
+  EXPIRED
+  MISCOUNT
+  FOUND
+  SAMPLE
+  OTHER
+}
+
+enum AdjustmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+}
+
+enum SupplierReturnStatus {
+  ON_RETURN
+  CONFIRMED_RETURNED
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  DANGER
+}
+
+enum ImportJobStatus {
+  CHECKED
+  COMMITTED
+}
+
+enum ImportRowStatus {
+  AS_IS
+  CORRECTED
+  REJECTED
+}
+
+model Organization {
+  id                 String               @id @default(cuid())
+  name               String
+  address            String
+  phone              String
+  dlNumber           String
+  gstin              String
+  createdAt          DateTime             @default(now())
+  code               String               @unique
+  user               User[]
+  session            Session[]
+  loginAttempt       LoginAttempt[]
+  site               Site[]
+  userSiteAssignment UserSiteAssignment[]
+  rack               Rack[]
+  supplier           Supplier[]
+  medicine           Medicine[]
+  medicinePackSize   MedicinePackSize[]
+  batch              Batch[]
+  stockBalance       StockBalance[]
+  stockMovement      StockMovement[]
+  purchaseOrder      PurchaseOrder[]
+  purchaseOrderItem  PurchaseOrderItem[]
+  goodsReceipt       GoodsReceipt[]
+  goodsReceiptItem   GoodsReceiptItem[]
+  stockRequest       StockRequest[]
+  stockRequestItem   StockRequestItem[]
+  transfer           Transfer[]
+  transferItem       TransferItem[]
+  stockCount         StockCount[]
+  stockCountItem     StockCountItem[]
+  stockAdjustment    StockAdjustment[]
+  adjustmentApproval AdjustmentApproval[]
+  supplierReturn     SupplierReturn[]
+  supplierReturnItem SupplierReturnItem[]
+  prescription       Prescription[]
+  scheduleHIssue     ScheduleHIssue[]
+  auditLog           AuditLog[]
+  notification       Notification[]
+  importJob          ImportJob[]
+  importRow          ImportRow[]
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        RoleCode @unique
+  name        String
+  description String
+  users       User[]
+}
+
+model User {
+  id                   String               @id @default(cuid())
+  organizationId       String @default(cuid())
+  organization         Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  username             String
+  fullName             String
+  passwordHash         String
+  roleId               String
+  role                 Role                 @relation(fields: [roleId], references: [id])
+  active               Boolean              @default(true)
+  mustChangePassword   Boolean              @default(false)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  siteAssignments      UserSiteAssignment[]
+  sessions             Session[]
+  stockMovements       StockMovement[]
+  purchaseOrders       PurchaseOrder[]
+  goodsReceipts        GoodsReceipt[]
+  stockRequests        StockRequest[]
+  dispatchedTransfers  Transfer[]           @relation("TransferDispatchedBy")
+  receivedTransfers    Transfer[]           @relation("TransferReceivedBy")
+  countedStockCounts   StockCount[]         @relation("CountCountedBy")
+  reviewedStockCounts  StockCount[]         @relation("CountReviewedBy")
+  countItemApprovals   StockCountItem[]
+  requestedAdjustments StockAdjustment[]
+  adjustmentApprovals  AdjustmentApproval[]
+  preparedReturns      SupplierReturn[]     @relation("ReturnPreparedBy")
+  approvedReturns      SupplierReturn[]     @relation("ReturnApprovedBy")
+  scheduleHIssues      ScheduleHIssue[]
+  auditLogs            AuditLog[]
+  notifications        Notification[]
+  importJobs           ImportJob[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, username])
+  @@index([organizationId])
+}
+
+model Session {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tokenHash      String       @unique
+  userId         String
+  user           User         @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  activeSiteId   String?
+  activeSite     Site?        @relation(fields: [activeSiteId, organizationId], references: [id, organizationId])
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+
+  @@unique([id, organizationId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([organizationId])
+}
+
+model LoginAttempt {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  username       String
+  ipAddress      String
+  success        Boolean
+  createdAt      DateTime     @default(now())
+
+  @@unique([id, organizationId])
+  @@index([username, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([organizationId])
+}
+
+model Site {
+  id               String               @id @default(cuid())
+  organizationId   String @default(cuid())
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name             String
+  code             String
+  type             SiteType
+  is24Hours        Boolean              @default(false)
+  active           Boolean              @default(true)
+  address          String?
+  createdAt        DateTime             @default(now())
+  racks            Rack[]
+  userAssignments  UserSiteAssignment[]
+  sessions         Session[]
+  stockBalances    StockBalance[]
+  stockMovements   StockMovement[]
+  purchaseOrders   PurchaseOrder[]
+  goodsReceipts    GoodsReceipt[]
+  requestsFrom     StockRequest[]       @relation("RequestFromSite")
+  requestsTo       StockRequest[]       @relation("RequestToSite")
+  transfersFrom    Transfer[]           @relation("TransferFromSite")
+  transfersTo      Transfer[]           @relation("TransferToSite")
+  stockCounts      StockCount[]
+  stockAdjustments StockAdjustment[]
+  returnItems      SupplierReturnItem[]
+  scheduleHIssues  ScheduleHIssue[]
+  auditLogs        AuditLog[]
+  notifications    Notification[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@unique([organizationId, code])
+  @@index([organizationId])
+}
+
+model UserSiteAssignment {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  siteId         String
+  user           User         @relation(fields: [userId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  site           Site         @relation(fields: [siteId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([userId, siteId])
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model Rack {
+  id             String         @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId         String
+  site           Site           @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  code           String
+  name           String
+  active         Boolean        @default(true)
+  stockBalances  StockBalance[]
+  stockCounts    StockCount[]
+
+  @@unique([siteId, code])
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model Supplier {
+  id               String           @id @default(cuid())
+  organizationId   String @default(cuid())
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name             String
+  address          String
+  returnWindowDays Int              @default(60)
+  active           Boolean          @default(true)
+  createdAt        DateTime         @default(now())
+  batches          Batch[]
+  purchaseOrders   PurchaseOrder[]
+  goodsReceipts    GoodsReceipt[]
+  supplierReturns  SupplierReturn[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([organizationId])
+}
+
+model Medicine {
+  id              String               @id @default(cuid())
+  organizationId  String @default(cuid())
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  genericName     String?
+  manufacturer    String?
+  form            String
+  strength        String
+  unitLabel       String               @default("units")
+  hsnCode         String?
+  schedule        ScheduleType         @default(NONE)
+  active          Boolean              @default(true)
+  unitCost        Decimal              @default(0) @db.Decimal(10, 2)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  packSizes       MedicinePackSize[]
+  batches         Batch[]
+  stockMovements  StockMovement[]
+  poItems         PurchaseOrderItem[]
+  receiptItems    GoodsReceiptItem[]
+  requestItems    StockRequestItem[]
+  transferItems   TransferItem[]
+  countItems      StockCountItem[]
+  adjustments     StockAdjustment[]
+  returnItems     SupplierReturnItem[]
+  scheduleHIssues ScheduleHIssue[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([name])
+  @@index([genericName])
+  @@index([organizationId])
+}
+
+model MedicinePackSize {
+  id                 String              @id @default(cuid())
+  organizationId     String @default(cuid())
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  medicineId         String
+  medicine           Medicine            @relation(fields: [medicineId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  packName           String
+  unitsInPack        Int
+  barcode            String?
+  defaultCostPerPack Decimal             @default(0) @db.Decimal(10, 2)
+  poItems            PurchaseOrderItem[]
+
+  @@unique([medicineId, packName])
+  @@unique([id, organizationId])
+  @@unique([organizationId, barcode])
+  @@index([organizationId])
+}
+
+model Batch {
+  id              String               @id @default(cuid())
+  organizationId  String @default(cuid())
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  medicineId      String
+  medicine        Medicine             @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  supplierId      String?
+  supplier        Supplier?            @relation(fields: [supplierId, organizationId], references: [id, organizationId])
+  batchNumber     String
+  expiryDate      DateTime
+  costPerUnit     Decimal              @default(0) @db.Decimal(10, 2)
+  returnBlocked   Boolean              @default(false)
+  createdAt       DateTime             @default(now())
+  stockBalances   StockBalance[]
+  stockMovements  StockMovement[]
+  receiptItems    GoodsReceiptItem[]
+  transferItems   TransferItem[]
+  countItems      StockCountItem[]
+  adjustments     StockAdjustment[]
+  returnItems     SupplierReturnItem[]
+  scheduleHIssues ScheduleHIssue[]
+
+  @@unique([medicineId, batchNumber])
+  @@unique([id, organizationId])
+  @@index([expiryDate])
+  @@index([organizationId])
+}
+
+model StockBalance {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId         String
+  site           Site         @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  batchId        String
+  batch          Batch        @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  rackId         String?
+  rack           Rack?        @relation(fields: [rackId, organizationId], references: [id, organizationId])
+  quantity       Int          @default(0)
+  inTransitQty   Int          @default(0)
+  version        Int          @default(1)
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([siteId, batchId])
+  @@unique([id, organizationId])
+  @@index([siteId])
+  @@index([batchId])
+  @@index([organizationId])
+}
+
+model StockMovement {
+  id                 String          @id @default(cuid())
+  organizationId     String @default(cuid())
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId             String
+  site               Site            @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  medicineId         String
+  medicine           Medicine        @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId            String
+  batch              Batch           @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  movementType       MovementType
+  quantityChange     Int
+  balanceAfter       Int
+  referenceType      String
+  referenceId        String
+  referenceNumber    String?
+  reason             String?
+  reversedMovementId String?
+  reversedMovement   StockMovement?  @relation("MovementReversal", fields: [reversedMovementId, organizationId], references: [id, organizationId])
+  reversalOf         StockMovement?  @relation("MovementReversal")
+  createdById        String
+  createdBy          User            @relation(fields: [createdById, organizationId], references: [id, organizationId])
+  createdAt          DateTime        @default(now())
+  scheduleHIssue     ScheduleHIssue?
+
+  @@unique([id, organizationId])
+  @@unique([reversedMovementId, organizationId])
+  @@index([siteId, medicineId, createdAt])
+  @@index([batchId])
+  @@index([organizationId])
+}
+
+model PurchaseOrder {
+  id             String              @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  orderNumber    String
+  supplierId     String
+  supplier       Supplier            @relation(fields: [supplierId, organizationId], references: [id, organizationId])
+  deliverySiteId String
+  deliverySite   Site                @relation(fields: [deliverySiteId, organizationId], references: [id, organizationId])
+  orderDate      DateTime
+  status         PurchaseOrderStatus @default(OPEN)
+  totalAmount    Decimal             @db.Decimal(12, 2)
+  createdById    String
+  createdBy      User                @relation(fields: [createdById, organizationId], references: [id, organizationId])
+  idempotencyKey String?
+  createdAt      DateTime            @default(now())
+  items          PurchaseOrderItem[]
+  receipts       GoodsReceipt[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, orderNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId])
+}
+
+model PurchaseOrderItem {
+  id              String             @id @default(cuid())
+  organizationId  String @default(cuid())
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder      @relation(fields: [purchaseOrderId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  medicineId      String
+  medicine        Medicine           @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  packSizeId      String?
+  packSize        MedicinePackSize?  @relation(fields: [packSizeId, organizationId], references: [id, organizationId])
+  packName        String
+  unitsInPack     Int
+  packsOrdered    Int
+  unitsOrdered    Int
+  unitsReceived   Int                @default(0)
+  costPerPack     Decimal            @db.Decimal(10, 2)
+  lineTotal       Decimal            @db.Decimal(12, 2)
+  receiptItems    GoodsReceiptItem[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model GoodsReceipt {
+  id              String             @id @default(cuid())
+  organizationId  String @default(cuid())
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  receiptNumber   String
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder      @relation(fields: [purchaseOrderId, organizationId], references: [id, organizationId])
+  supplierId      String
+  supplier        Supplier           @relation(fields: [supplierId, organizationId], references: [id, organizationId])
+  siteId          String
+  site            Site               @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  receivedAt      DateTime           @default(now())
+  receivedById    String
+  receivedBy      User               @relation(fields: [receivedById, organizationId], references: [id, organizationId])
+  idempotencyKey  String?
+  items           GoodsReceiptItem[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, receiptNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId])
+}
+
+model GoodsReceiptItem {
+  id                  String            @id @default(cuid())
+  organizationId      String @default(cuid())
+  organization        Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  goodsReceiptId      String
+  goodsReceipt        GoodsReceipt      @relation(fields: [goodsReceiptId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  purchaseOrderItemId String
+  purchaseOrderItem   PurchaseOrderItem @relation(fields: [purchaseOrderItemId, organizationId], references: [id, organizationId])
+  medicineId          String
+  medicine            Medicine          @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId             String
+  batch               Batch             @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  quantityReceived    Int
+  expiryDate          DateTime
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model StockRequest {
+  id             String             @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestNumber  String
+  fromSiteId     String
+  fromSite       Site               @relation("RequestFromSite", fields: [fromSiteId, organizationId], references: [id, organizationId])
+  toSiteId       String
+  toSite         Site               @relation("RequestToSite", fields: [toSiteId, organizationId], references: [id, organizationId])
+  status         StockRequestStatus @default(SUBMITTED)
+  notes          String?
+  requestedById  String
+  requestedBy    User               @relation(fields: [requestedById, organizationId], references: [id, organizationId])
+  createdAt      DateTime           @default(now())
+  items          StockRequestItem[]
+  transfers      Transfer[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, requestNumber])
+  @@index([organizationId])
+}
+
+model StockRequestItem {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockRequestId String
+  stockRequest   StockRequest @relation(fields: [stockRequestId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  medicineId     String
+  medicine       Medicine     @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  requestedQty   Int
+  dispatchedQty  Int          @default(0)
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model Transfer {
+  id             String         @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transferNumber String
+  fromSiteId     String
+  fromSite       Site           @relation("TransferFromSite", fields: [fromSiteId, organizationId], references: [id, organizationId])
+  toSiteId       String
+  toSite         Site           @relation("TransferToSite", fields: [toSiteId, organizationId], references: [id, organizationId])
+  stockRequestId String?
+  stockRequest   StockRequest?  @relation(fields: [stockRequestId, organizationId], references: [id, organizationId])
+  vehicleNumber  String?
+  driverName     String?
+  status         TransferStatus @default(ON_THE_VAN)
+  sentAt         DateTime       @default(now())
+  receivedAt     DateTime?
+  dispatchedById String
+  dispatchedBy   User           @relation("TransferDispatchedBy", fields: [dispatchedById, organizationId], references: [id, organizationId])
+  receivedById   String?
+  receivedBy     User?          @relation("TransferReceivedBy", fields: [receivedById, organizationId], references: [id, organizationId])
+  managerNote    String?
+  shortfallTotal Int            @default(0)
+  idempotencyKey String?
+  createdAt      DateTime       @default(now())
+  items          TransferItem[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, transferNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([status])
+  @@index([toSiteId])
+  @@index([organizationId])
+}
+
+model TransferItem {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  transferId     String
+  transfer       Transfer     @relation(fields: [transferId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  medicineId     String
+  medicine       Medicine     @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId        String
+  batch          Batch        @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  requestedQty   Int          @default(0)
+  sentQty        Int
+  receivedQty    Int?
+  shortfallQty   Int          @default(0)
+  overrideReason String?
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model StockCount {
+  id             String           @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  countNumber    String
+  siteId         String
+  site           Site             @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  rackId         String?
+  rack           Rack?            @relation(fields: [rackId, organizationId], references: [id, organizationId])
+  status         StockCountStatus @default(DRAFT)
+  countedById    String
+  countedBy      User             @relation("CountCountedBy", fields: [countedById, organizationId], references: [id, organizationId])
+  submittedAt    DateTime?
+  reviewedById   String?
+  reviewedBy     User?            @relation("CountReviewedBy", fields: [reviewedById, organizationId], references: [id, organizationId])
+  reviewedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  items          StockCountItem[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, countNumber])
+  @@index([organizationId])
+}
+
+model StockCountItem {
+  id             String               @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockCountId   String
+  stockCount     StockCount           @relation(fields: [stockCountId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  medicineId     String
+  medicine       Medicine             @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId        String
+  batch          Batch                @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  expectedQty    Int?
+  countedQty     Int?
+  difference     Int?
+  status         StockCountItemStatus @default(PENDING)
+  reason         String?
+  approvedById   String?
+  approvedBy     User?                @relation(fields: [approvedById, organizationId], references: [id, organizationId])
+  approvedAt     DateTime?
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model StockAdjustment {
+  id               String               @id @default(cuid())
+  organizationId   String @default(cuid())
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  adjustmentNumber String
+  siteId           String
+  site             Site                 @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  medicineId       String
+  medicine         Medicine             @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId          String
+  batch            Batch                @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  quantityChange   Int
+  reason           AdjustmentReason
+  note             String?
+  status           AdjustmentStatus     @default(PENDING)
+  requiresAdmin    Boolean              @default(false)
+  requestedById    String
+  requestedBy      User                 @relation(fields: [requestedById, organizationId], references: [id, organizationId])
+  idempotencyKey   String?
+  createdAt        DateTime             @default(now())
+  approvals        AdjustmentApproval[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, adjustmentNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId])
+}
+
+model AdjustmentApproval {
+  id                String           @id @default(cuid())
+  organizationId    String @default(cuid())
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  stockAdjustmentId String
+  stockAdjustment   StockAdjustment  @relation(fields: [stockAdjustmentId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  decision          ApprovalDecision
+  comment           String?
+  decidedById       String
+  decidedBy         User             @relation(fields: [decidedById, organizationId], references: [id, organizationId])
+  decidedAt         DateTime         @default(now())
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model SupplierReturn {
+  id             String               @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  returnNumber   String
+  supplierId     String
+  supplier       Supplier             @relation(fields: [supplierId, organizationId], references: [id, organizationId])
+  status         SupplierReturnStatus @default(ON_RETURN)
+  returnDate     DateTime             @default(now())
+  totalCost      Decimal              @db.Decimal(12, 2)
+  preparedById   String
+  preparedBy     User                 @relation("ReturnPreparedBy", fields: [preparedById, organizationId], references: [id, organizationId])
+  approvedById   String?
+  approvedBy     User?                @relation("ReturnApprovedBy", fields: [approvedById, organizationId], references: [id, organizationId])
+  confirmedAt    DateTime?
+  idempotencyKey String?
+  createdAt      DateTime             @default(now())
+  items          SupplierReturnItem[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, returnNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId])
+}
+
+model SupplierReturnItem {
+  id               String         @id @default(cuid())
+  organizationId   String @default(cuid())
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplierReturnId String
+  supplierReturn   SupplierReturn @relation(fields: [supplierReturnId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  siteId           String
+  site             Site           @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  medicineId       String
+  medicine         Medicine       @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId          String
+  batch            Batch          @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  quantity         Int
+  cost             Decimal        @db.Decimal(10, 2)
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model Prescription {
+  id                 String           @id @default(cuid())
+  organizationId     String @default(cuid())
+  organization       Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  doctorName         String
+  registrationNumber String
+  prescriptionDate   DateTime
+  createdAt          DateTime         @default(now())
+  scheduleHIssues    ScheduleHIssue[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model ScheduleHIssue {
+  id              String         @id @default(cuid())
+  organizationId  String @default(cuid())
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId          String
+  site            Site           @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  medicineId      String
+  medicine        Medicine       @relation(fields: [medicineId, organizationId], references: [id, organizationId])
+  batchId         String
+  batch           Batch          @relation(fields: [batchId, organizationId], references: [id, organizationId])
+  prescriptionId  String
+  prescription    Prescription   @relation(fields: [prescriptionId, organizationId], references: [id, organizationId])
+  quantity        Int
+  issuedById      String
+  issuedBy        User           @relation(fields: [issuedById, organizationId], references: [id, organizationId])
+  stockMovementId String?
+  stockMovement   StockMovement? @relation(fields: [stockMovementId, organizationId], references: [id, organizationId])
+  issuedAt        DateTime       @default(now())
+
+  @@unique([id, organizationId])
+  @@unique([stockMovementId, organizationId])
+  @@index([issuedAt])
+  @@index([siteId])
+  @@index([organizationId])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String?
+  user           User?        @relation(fields: [userId, organizationId], references: [id, organizationId])
+  siteId         String?
+  site           Site?        @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  action         String
+  entityType     String
+  entityId       String
+  details        Json
+  createdAt      DateTime     @default(now())
+
+  @@unique([id, organizationId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([organizationId])
+}
+
+model Notification {
+  id             String               @id @default(cuid())
+  organizationId String @default(cuid())
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  siteId         String?
+  site           Site?                @relation(fields: [siteId, organizationId], references: [id, organizationId])
+  userId         String?
+  user           User?                @relation(fields: [userId, organizationId], references: [id, organizationId])
+  title          String
+  message        String
+  severity       NotificationSeverity @default(INFO)
+  read           Boolean              @default(false)
+  linkUrl        String?
+  createdAt      DateTime             @default(now())
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model ImportJob {
+  id                   String          @id @default(cuid())
+  organizationId       String @default(cuid())
+  organization         Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  filename             String
+  totalRows            Int
+  loadedAsIs           Int
+  loadedWithCorrection Int
+  rejectedRows         Int
+  status               ImportJobStatus @default(CHECKED)
+  uploadedById         String
+  uploadedBy           User            @relation(fields: [uploadedById, organizationId], references: [id, organizationId])
+  rawSummary           Json?
+  createdAt            DateTime        @default(now())
+  rows                 ImportRow[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
+
+model ImportRow {
+  id                 String          @id @default(cuid())
+  organizationId     String @default(cuid())
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  importJobId        String
+  importJob          ImportJob       @relation(fields: [importJobId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  rowNumber          Int
+  rawData            Json
+  medicineName       String
+  status             ImportRowStatus
+  proposedCorrection String?
+  checkNote          String?
+  rejectionReason    String?
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+}
