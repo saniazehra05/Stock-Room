@@ -9,19 +9,22 @@ const responseHeadersToForward = [
   "www-authenticate",
 ];
 
-export async function proxyApiRequest(request: NextRequest): Promise<NextResponse> {
+export function getBackendApiUrl(pathAndQuery: string): URL {
   const configuredBaseUrl =
     process.env.BACKEND_API_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
     "http://localhost:4000";
+  const baseUrl = new URL(configuredBaseUrl);
+  if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
+    throw new Error("Backend URL must use HTTP or HTTPS.");
+  }
+  return new URL(pathAndQuery, baseUrl.origin);
+}
 
+export async function proxyApiRequest(request: NextRequest): Promise<NextResponse> {
   let backendUrl: URL;
   try {
-    const baseUrl = new URL(configuredBaseUrl);
-    if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
-      throw new Error("Backend URL must use HTTP or HTTPS.");
-    }
-    backendUrl = new URL(`${request.nextUrl.pathname}${request.nextUrl.search}`, baseUrl.origin);
+    backendUrl = getBackendApiUrl(`${request.nextUrl.pathname}${request.nextUrl.search}`);
   } catch (error) {
     console.error("Invalid BACKEND_API_URL configuration.", error);
     return NextResponse.json(
