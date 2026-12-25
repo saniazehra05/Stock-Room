@@ -14,6 +14,21 @@ npm run dev
 
 The API runs at `http://localhost:4000` and is prefixed with `/api`.
 
+## Live stock updates
+
+The backend exposes an authenticated Socket.IO connection. Stock-changing API
+requests notify connected users in the same organization after the response is
+committed; the Find Stock screen then reloads its current search. Set the
+frontend's `NEXT_PUBLIC_API_URL` to the backend origin and set `FRONTEND_URL`
+to the frontend origin.
+
+## Parallel stock test
+
+Set `TEST_DATABASE_URL` to a dedicated test database, apply the schema to that
+database, and run `npm run test:concurrency`. The test creates and removes its
+own organization and verifies 50 concurrent entries against the movement
+ledger. Do not point it at a production database.
+
 ## Security notes
 
 - Helmet adds HTTP security headers; Swagger UI permits inline scripts/styles for its UI.

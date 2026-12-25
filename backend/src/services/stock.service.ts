@@ -72,31 +72,69 @@ export async function applyStockDelta(
     );
   }
 
-  const currentQty = existing?.quantity ?? 0;
-  const newQty = currentQty + params.delta;
-
-  if (newQty < 0) {
+  if (!existing && params.delta < 0) {
     throw new ApiError(
       409,
       "INSUFFICIENT_STOCK",
-      `Insufficient stock in batch. Available: ${currentQty}, requested change: ${params.delta}.`
+      `Insufficient stock in batch. Available: 0, requested change: ${params.delta}.`
     );
   }
 
   let updatedBalance;
-  if (existing) {
+  if (!existing) {
+    updatedBalance = await tx.stockBalance.upsert({
+      where: {
+        siteId_batchId: {
+          siteId: params.siteId,
+          batchId: params.batchId,
+        },
+      },
+      create: {
+        siteId: params.siteId,
+        batchId: params.batchId,
+        rackId: params.rackId ?? null,
+        quantity: params.delta,
+        inTransitQty: 0,
+        version: 1,
+      },
+      update: {
+        quantity: { increment: params.delta },
+        rackId: params.rackId ?? undefined,
+        version: { increment: 1 },
+      },
+    });
+  } else {
+    const minimumQuantity = Math.max(0, -params.delta);
     const res = await tx.stockBalance.updateMany({
       where: {
         id: existing.id,
-        version: existing.version,
+        quantity: { gte: minimumQuantity },
+        ...(params.expectedVersion !== undefined
+          ? { version: params.expectedVersion }
+          : {}),
       },
       data: {
-        quantity: newQty,
+        quantity: { increment: params.delta },
         rackId: params.rackId !== undefined ? params.rackId : existing.rackId,
         version: { increment: 1 },
       },
     });
     if (res.count === 0) {
+      const current = await tx.stockBalance.findUnique({ where: { id: existing.id } });
+      if (params.expectedVersion !== undefined && current?.version !== params.expectedVersion) {
+        throw new ApiError(
+          409,
+          "CONCURRENCY_CONFLICT",
+          "Someone else used this batch. Check the new figures. Your entry has not been saved."
+        );
+      }
+      if (!current || current.quantity + params.delta < 0) {
+        throw new ApiError(
+          409,
+          "INSUFFICIENT_STOCK",
+          `Insufficient stock in batch. Available: ${current?.quantity ?? 0}, requested change: ${params.delta}.`
+        );
+      }
       throw new ApiError(
         409,
         "CONCURRENCY_CONFLICT",
@@ -105,17 +143,6 @@ export async function applyStockDelta(
     }
     updatedBalance = await tx.stockBalance.findUniqueOrThrow({
       where: { id: existing.id },
-    });
-  } else {
-    updatedBalance = await tx.stockBalance.create({
-      data: {
-        siteId: params.siteId,
-        batchId: params.batchId,
-        rackId: params.rackId ?? null,
-        quantity: newQty,
-        inTransitQty: 0,
-        version: 1,
-      },
     });
   }
 
@@ -126,7 +153,7 @@ export async function applyStockDelta(
       batchId: params.batchId,
       movementType: params.movementType,
       quantityChange: params.delta,
-      balanceAfter: newQty,
+      balanceAfter: updatedBalance.quantity,
       referenceType: params.referenceType,
       referenceId: params.referenceId,
       referenceNumber: params.referenceNumber ?? null,
@@ -145,8 +172,6 @@ export async function issueMedicineTransaction(params: {
   siteId: string;
   medicineId: string;
   quantity: number;
-  selectedLines?: { batchId: string; quantity: number; expectedVersion?: number }[];
-  overrideReason?: string;
   prescription?: {
     doctorName: string;
     registrationNumber: string;
@@ -220,80 +245,12 @@ export async function issueMedicineTransaction(params: {
       params.quantity
     );
 
-    let linesToIssue: {
-      batchId: string;
-      batchNumber: string;
-      quantity: number;
-      expectedVersion?: number;
-    }[] = [];
-
-    if (params.selectedLines && params.selectedLines.length > 0) {
-      const sum = params.selectedLines.reduce((acc, l) => acc + l.quantity, 0);
-      if (sum !== params.quantity) {
-        throw new ApiError(
-          400,
-          "VALIDATION_ERROR",
-          "Selected batch quantities must equal the requested issue quantity."
-        );
-      }
-
-      // Check if user overrode FEFO suggestion
-      const matchesFefo =
-        params.selectedLines.length === fefo.allocations.length &&
-        params.selectedLines.every((sl) => {
-          const match = fefo.allocations.find((fa) => fa.batchId === sl.batchId);
-          return match && match.takeQty === sl.quantity;
-        });
-
-      if (!matchesFefo) {
-        if (params.userRole !== RoleCode.PHARMACIST) {
-          throw new ApiError(
-            403,
-            "FORBIDDEN",
-            "Only a pharmacist can select an alternative batch."
-          );
-        }
-        if (!params.overrideReason?.trim()) {
-          throw new ApiError(
-            400,
-            "OVERRIDE_REASON_REQUIRED",
-            "A reason is required when selecting an alternative batch."
-          );
-        }
-      }
-
-      for (const sl of params.selectedLines) {
-        const bal = balances.find((b) => b.batchId === sl.batchId);
-        if (!bal) {
-          throw new ApiError(400, "BATCH_UNAVAILABLE", "Selected batch has no stock at this site.");
-        }
-        if (bal.batch.returnBlocked) {
-          throw new ApiError(
-            400,
-            "BATCH_RETURN_BLOCKED",
-            `Batch ${bal.batch.batchNumber} is on supplier return and blocked from issue.`
-          );
-        }
-        linesToIssue.push({
-          batchId: sl.batchId,
-          batchNumber: bal.batch.batchNumber,
-          quantity: sl.quantity,
-          expectedVersion: sl.expectedVersion,
-        });
-      }
-    } else {
-      if (fefo.shortfall > 0) {
-        throw new ApiError(
-          409,
-          "INSUFFICIENT_STOCK",
-          `Not enough unblocked stock at this site. Available: ${fefo.totalAllocated}, requested: ${params.quantity}.`
-        );
-      }
-      linesToIssue = fefo.allocations.map((a) => ({
-        batchId: a.batchId,
-        batchNumber: a.batchNumber,
-        quantity: a.takeQty,
-      }));
+    if (fefo.shortfall > 0) {
+      throw new ApiError(
+        409,
+        "INSUFFICIENT_STOCK",
+        `Not enough unblocked stock at this site. Available: ${fefo.totalAllocated}, requested: ${params.quantity}.`
+      );
     }
 
     const issueRef =
@@ -316,21 +273,18 @@ export async function issueMedicineTransaction(params: {
 
     const issuedSummary: { batchNumber: string; quantity: number }[] = [];
 
-    for (const line of linesToIssue) {
+    for (const line of fefo.allocations) {
       const { movement } = await applyStockDelta(tx, {
         siteId: params.siteId,
         medicineId: params.medicineId,
         batchId: line.batchId,
-        delta: -line.quantity,
+        delta: -line.takeQty,
         movementType: MovementType.ISSUE,
         referenceType: "ISSUE",
         referenceId: issueRef,
         referenceNumber: issueRef,
-        reason: params.overrideReason?.trim()
-          ? `Alternative batch override: ${params.overrideReason.trim()}`
-          : "Dispensed via FEFO",
+        reason: "Dispensed via FEFO",
         createdById: params.userId,
-        expectedVersion: line.expectedVersion,
       });
 
       if (medicine.schedule === ScheduleType.H && prescriptionId) {
@@ -340,7 +294,7 @@ export async function issueMedicineTransaction(params: {
             medicineId: params.medicineId,
             batchId: line.batchId,
             prescriptionId,
-            quantity: line.quantity,
+            quantity: line.takeQty,
             issuedById: params.userId,
             stockMovementId: movement.id,
           },
@@ -349,7 +303,7 @@ export async function issueMedicineTransaction(params: {
 
       issuedSummary.push({
         batchNumber: line.batchNumber,
-        quantity: line.quantity,
+        quantity: line.takeQty,
       });
     }
 
@@ -364,7 +318,6 @@ export async function issueMedicineTransaction(params: {
         medicineName: medicine.name,
         totalQuantity: params.quantity,
         schedule: medicine.schedule,
-        overrideReason: params.overrideReason ?? null,
         batches: issuedSummary,
       },
     });
@@ -581,11 +534,7 @@ export async function dispatchTransferTransaction(params: {
   idempotencyKey?: string;
   items: {
     medicineId: string;
-    batchId: string;
-    requestedQty?: number;
     sendQty: number;
-    overrideReason?: string;
-    expectedVersion?: number;
   }[];
 }) {
   if (params.fromSiteId === params.toSiteId) {
@@ -640,74 +589,63 @@ export async function dispatchTransferTransaction(params: {
         throw new ApiError(400, "VALIDATION_ERROR", "Send quantity must be positive.");
       }
 
-      const batch = await tx.batch.findUnique({ where: { id: line.batchId } });
-      if (!batch) {
-        throw new ApiError(404, "NOT_FOUND", "Selected batch not found.");
-      }
-      if (batch.returnBlocked) {
-        throw new ApiError(
-          400,
-          "BATCH_RETURN_BLOCKED",
-          `Batch ${batch.batchNumber} is placed on return and blocked from transfer.`
-        );
-      }
-
-      // Check FEFO at source warehouse
-      const allSiteBatches = await tx.stockBalance.findMany({
+      const availableBalances = await tx.stockBalance.findMany({
         where: {
           siteId: params.fromSiteId,
           batch: { medicineId: line.medicineId, returnBlocked: false },
           quantity: { gt: 0 },
         },
-        include: { batch: true },
+        include: { batch: true, rack: true },
         orderBy: { batch: { expiryDate: "asc" } },
       });
-
-      const earliestBatch = allSiteBatches[0];
-      if (
-        earliestBatch &&
-        earliestBatch.batchId !== line.batchId &&
-        !line.overrideReason?.trim()
-      ) {
+      const allocation = allocateFefoBatches(
+        availableBalances.map((balance) => ({
+          batchId: balance.batchId,
+          batchNumber: balance.batch.batchNumber,
+          expiryDate: balance.batch.expiryDate,
+          rackCode: balance.rack?.code ?? null,
+          availableQty: balance.quantity,
+          returnBlocked: balance.batch.returnBlocked,
+        })),
+        line.sendQty
+      );
+      if (allocation.shortfall > 0) {
         throw new ApiError(
-          400,
-          "OVERRIDE_REASON_REQUIRED",
-          `Batch ${earliestBatch.batch.batchNumber} expires earlier. Enter a reason to use batch ${batch.batchNumber} instead.`
+          409,
+          "INSUFFICIENT_STOCK",
+          `Not enough unblocked stock at the warehouse for this transfer. Available: ${allocation.totalAllocated}, requested: ${line.sendQty}.`
         );
       }
 
-      const { balance } = await applyStockDelta(tx, {
-        siteId: params.fromSiteId,
-        medicineId: line.medicineId,
-        batchId: line.batchId,
-        delta: -line.sendQty,
-        movementType: MovementType.TRANSFER_OUT,
-        referenceType: "TRANSFER",
-        referenceId: transfer.id,
-        referenceNumber: transferNumber,
-        reason: line.overrideReason?.trim()
-          ? `Dispatched to ${toSite.name} (${line.overrideReason.trim()})`
-          : `Dispatched to ${toSite.name}`,
-        createdById: params.userId,
-        expectedVersion: line.expectedVersion,
-      });
-
-      // Track stock as in-transit (not available as on-hand stock at either location)
-      await tx.stockBalance.update({
-        where: { id: balance.id },
-        data: { inTransitQty: { increment: line.sendQty } },
-      });
-
-      await tx.transferItem.create({
-        data: {
-          transferId: transfer.id,
+      for (const batchAllocation of allocation.allocations) {
+        const { balance } = await applyStockDelta(tx, {
+          siteId: params.fromSiteId,
           medicineId: line.medicineId,
-          batchId: line.batchId,
-          requestedQty: line.requestedQty ?? line.sendQty,
-          sentQty: line.sendQty,
-          overrideReason: line.overrideReason?.trim() || null,
-        },
-      });
+          batchId: batchAllocation.batchId,
+          delta: -batchAllocation.takeQty,
+          movementType: MovementType.TRANSFER_OUT,
+          referenceType: "TRANSFER",
+          referenceId: transfer.id,
+          referenceNumber: transferNumber,
+          reason: `Dispatched to ${toSite.name} via FEFO`,
+          createdById: params.userId,
+        });
+
+        await tx.stockBalance.update({
+          where: { id: balance.id },
+          data: { inTransitQty: { increment: batchAllocation.takeQty } },
+        });
+
+        await tx.transferItem.create({
+          data: {
+            transferId: transfer.id,
+            medicineId: line.medicineId,
+            batchId: batchAllocation.batchId,
+            requestedQty: batchAllocation.takeQty,
+            sentQty: batchAllocation.takeQty,
+          },
+        });
+      }
     }
 
     if (params.stockRequestId) {

@@ -255,8 +255,6 @@ export async function issueStock(req: Request, res: Response): Promise<void> {
     siteId: siteId!,
     medicineId: body.medicineId,
     quantity: body.quantity,
-    selectedLines: body.selectedLines,
-    overrideReason: body.overrideReason,
     prescription: body.prescription,
     idempotencyKey: body.idempotencyKey,
   });

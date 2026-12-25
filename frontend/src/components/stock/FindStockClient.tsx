@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Camera } from "lucide-react";
@@ -18,6 +18,7 @@ import {
 import { apiFetch, ClientApiError } from "@/lib/client-api";
 import { formatDateShort, formatNumber } from "@/lib/format";
 import { ConnectionLostView } from "@/components/ui/StateViews";
+import { io } from "socket.io-client";
 
 interface FindStockRow {
   siteId: string;
@@ -60,6 +61,8 @@ export function FindStockClient({
   const [loading, setLoading] = useState(true);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [connectionLost, setConnectionLost] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const searchTextRef = useRef(query);
 
   const runSearch = useCallback(async (searchText: string) => {
     setLoading(true);
@@ -82,6 +85,28 @@ export function FindStockClient({
     runSearch(initialQuery);
   }, [initialQuery, runSearch]);
 
+  useEffect(() => {
+    searchTextRef.current = query;
+  }, [query]);
+
+  useEffect(() => {
+    const socket = io(
+      process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000",
+      { withCredentials: true }
+    );
+    const refreshStock = () => runSearch(searchTextRef.current);
+
+    socket.on("connect", () => setRealtimeConnected(true));
+    socket.on("disconnect", () => setRealtimeConnected(false));
+    socket.on("connect_error", () => setRealtimeConnected(false));
+    socket.on("stock:changed", refreshStock);
+
+    return () => {
+      socket.off("stock:changed", refreshStock);
+      socket.disconnect();
+    };
+  }, [runSearch]);
+
   if (connectionLost) {
     return (
       <ConnectionLostView
@@ -97,6 +122,9 @@ export function FindStockClient({
         title="Find stock"
         subtitle={loading ? "Loading" : "Stock at every site, live"}
       />
+      <p className="mb-3 text-[12.5px] text-[#68747A]" aria-live="polite">
+        Live stock updates {realtimeConnected ? "connected" : "reconnecting"}.
+      </p>
 
       <form
         onSubmit={(e) => {

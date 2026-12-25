@@ -30,6 +30,7 @@ import approvalsRouter from "./routes/approvals.routes";
 import returnsRouter from "./routes/returns.routes";
 import { unimplementedRouter } from "./routes/unimplemented.routes";
 import { apiRateLimit } from "./middleware/rate-limit.middleware";
+import { notifyStockChangesAfterCommit } from "./realtime/stock-realtime";
 
 const app = express();
 const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
@@ -65,6 +66,7 @@ app.use(cors({ origin: allowedOrigin, credentials: true }));
 app.use(express.json({ limit: "1mb", strict: true }));
 app.use(cookieParser());
 app.use("/api", apiRateLimit);
+app.use(notifyStockChangesAfterCommit);
 
 app.get("/api/docs.json", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");

@@ -4,12 +4,6 @@ export const issueSchema = z.object({
   siteId: z.string().optional(),
   medicineId: z.string().min(1),
   quantity: z.number().int().positive(),
-  selectedLines: z.array(z.object({
-    batchId: z.string().min(1),
-    quantity: z.number().int().positive(),
-    expectedVersion: z.number().int().optional(),
-  })).optional(),
-  overrideReason: z.string().optional(),
   prescription: z.object({
     doctorName: z.string().trim().min(1),
     registrationNumber: z.string().trim().min(1),
@@ -27,11 +21,7 @@ export const dispatchSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(128).optional(),
   items: z.array(z.object({
     medicineId: z.string().min(1),
-    batchId: z.string().min(1),
-    requestedQty: z.number().int().nonnegative().optional(),
     sendQty: z.number().int().positive(),
-    overrideReason: z.string().trim().max(500).optional(),
-    expectedVersion: z.number().int().nonnegative().optional(),
   })).min(1),
 });
 

@@ -28,16 +28,6 @@ interface MedOption {
   schedule: "NONE" | "H";
 }
 
-interface BatchInfo {
-  batchId: string;
-  batchNumber: string;
-  expiryDate: string;
-  rackCode: string;
-  availableQty: number;
-  returnBlocked: boolean;
-  version: number;
-}
-
 interface AllocationRow {
   batchId: string;
   batchNumber: string;
@@ -57,7 +47,6 @@ export function IssueMedicineClient({
   const [medicines, setMedicines] = useState<MedOption[]>([]);
   const [selectedMedId, setSelectedMedId] = useState("");
   const [quantity, setQuantity] = useState(10);
-  const [batches, setBatches] = useState<BatchInfo[]>([]);
   const [allocations, setAllocations] = useState<AllocationRow[]>([]);
   const [shortfall, setShortfall] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -67,16 +56,9 @@ export function IssueMedicineClient({
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [prescriptionDate, setPrescriptionDate] = useState("2026-12-16");
 
-  // Use another batch override state
   const [view, setView] = useState<
-    "FORM" | "OVERRIDE" | "CONFIRM" | "SUCCESS" | "CONFLICT" | "CONNECTION_LOST"
+    "FORM" | "CONFIRM" | "SUCCESS" | "CONFLICT" | "CONNECTION_LOST"
   >("FORM");
-  const [overrideBatchId, setOverrideBatchId] = useState("");
-  const [overrideReason, setOverrideReason] = useState("");
-  const [manualOverride, setManualOverride] = useState<{
-    batchId: string;
-    reason: string;
-  } | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -94,7 +76,6 @@ export function IssueMedicineClient({
       try {
         const res = await apiFetch<{
           medicines: MedOption[];
-          batches: BatchInfo[];
           allocations: AllocationRow[];
           shortfall: number;
         }>(
@@ -109,17 +90,14 @@ export function IssueMedicineClient({
         if (!medId && targetMed) {
           setSelectedMedId(targetMed);
           const second = await apiFetch<{
-            batches: BatchInfo[];
             allocations: AllocationRow[];
             shortfall: number;
           }>(
             `/api/movement/issue?siteId=${siteId}&medicineId=${targetMed}&quantity=${qty}`
           );
-          setBatches(second.batches);
           setAllocations(second.allocations);
           setShortfall(second.shortfall);
         } else {
-          setBatches(res.batches);
           setAllocations(res.allocations);
           setShortfall(res.shortfall);
         }
@@ -143,23 +121,6 @@ export function IssueMedicineClient({
   const isStoreStaffBlocked =
     isScheduleH && userRole === RoleCode.STORE_STAFF;
 
-  const activeAllocations: AllocationRow[] = manualOverride
-    ? (() => {
-        const b = batches.find((x) => x.batchId === manualOverride.batchId);
-        if (!b) return allocations;
-        return [
-          {
-            batchId: b.batchId,
-            batchNumber: b.batchNumber,
-            expiryDate: b.expiryDate,
-            rackCode: b.rackCode,
-            takeQty: quantity,
-            isEarliest: false,
-          },
-        ];
-      })()
-    : allocations;
-
   const handleConfirmOpen = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -176,7 +137,7 @@ export function IssueMedicineClient({
         return;
       }
     }
-    if (activeAllocations.length === 0 || (!manualOverride && shortfall > 0)) {
+    if (allocations.length === 0 || shortfall > 0) {
       setErrorMsg("Insufficient unblocked stock available for this quantity.");
       return;
     }
@@ -187,12 +148,6 @@ export function IssueMedicineClient({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const selectedLines = activeAllocations.map((a) => ({
-        batchId: a.batchId,
-        quantity: a.takeQty,
-        expectedVersion: batches.find((b) => b.batchId === a.batchId)?.version,
-      }));
-
       const res = await apiFetch<{
         result: {
           totalQuantity: number;
@@ -206,8 +161,6 @@ export function IssueMedicineClient({
           siteId,
           medicineId: selectedMedId,
           quantity,
-          selectedLines,
-          overrideReason: manualOverride?.reason,
           prescription: isScheduleH
             ? { doctorName, registrationNumber, prescriptionDate }
             : undefined,
@@ -250,7 +203,6 @@ export function IssueMedicineClient({
       <ConcurrencyConflictView
         pageTitle="Issue medicine"
         onShowNewFigures={() => {
-          setManualOverride(null);
           setView("FORM");
           loadBatches(selectedMedId, quantity);
         }}
@@ -275,7 +227,6 @@ export function IssueMedicineClient({
             <>
               <Button
                 onClick={() => {
-                  setManualOverride(null);
                   setDoctorName("");
                   setRegistrationNumber("");
                   setIdempotencyKey(`iss-${Date.now()}`);
@@ -298,7 +249,7 @@ export function IssueMedicineClient({
   }
 
   if (view === "CONFIRM") {
-    const summaryText = activeAllocations
+    const summaryText = allocations
       .map((a) => `${a.takeQty} from ${a.batchNumber}`)
       .join(", ");
     return (
@@ -327,103 +278,6 @@ export function IssueMedicineClient({
     );
   }
 
-  if (view === "OVERRIDE") {
-    const unblocked = batches.filter((b) => !b.returnBlocked && b.availableQty > 0);
-    const chosenId = overrideBatchId || unblocked[1]?.batchId || unblocked[0]?.batchId || "";
-    const chosenBatch = unblocked.find((b) => b.batchId === chosenId);
-
-    return (
-      <div>
-        <PageHeader
-          title="Use another batch"
-          subtitle="One line only. This is recorded."
-        />
-
-        <TableCard className="mb-5">
-          <table className="w-full border-collapse text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-[#D8DEDF] bg-[#F0F2F4] text-[12px] font-medium text-[#68747A]">
-                <th className="px-4 py-3">Batch</th>
-                <th className="px-4 py-3">Expiry</th>
-                <th className="px-4 py-3">In stock</th>
-                <th className="px-4 py-3">Choice</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E6EAEB]">
-              {unblocked.map((b, idx) => {
-                const isSelected = b.batchId === chosenId;
-                return (
-                  <tr
-                    key={b.batchId}
-                    onClick={() => setOverrideBatchId(b.batchId)}
-                    className="cursor-pointer hover:bg-[#FAFBFB]"
-                  >
-                    <td className="px-4 py-3">{b.batchNumber}</td>
-                    <td className="px-4 py-3">{formatDateShort(b.expiryDate)}</td>
-                    <td className="px-4 py-3 tabular-nums">{b.availableQty}</td>
-                    <td className="px-4 py-3">
-                      {isSelected ? (
-                        <span className="font-bold text-[#20272B]">Selected</span>
-                      ) : idx === 0 ? (
-                        "Suggested"
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </TableCard>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!overrideReason.trim() || !chosenBatch) return;
-            if (chosenBatch.availableQty < quantity) {
-              setErrorMsg(
-                `Batch ${chosenBatch.batchNumber} only has ${chosenBatch.availableQty} units in stock.`
-              );
-              return;
-            }
-            setManualOverride({ batchId: chosenBatch.batchId, reason: overrideReason.trim() });
-            setErrorMsg(null);
-            setView("FORM");
-          }}
-          className="space-y-4"
-        >
-          {errorMsg && <Banner tone="danger">{errorMsg}</Banner>}
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-full max-w-sm">
-              <FieldLabel htmlFor="override-reason">Reason (required)</FieldLabel>
-              <Input
-                id="override-reason"
-                value={overrideReason}
-                onChange={(e) => setOverrideReason(e.target.value)}
-                placeholder="e.g. Outer carton damaged"
-                required
-              />
-            </div>
-            <Button type="submit">
-              Use batch {chosenBatch?.batchNumber ?? ""}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setErrorMsg(null);
-                setView("FORM");
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </div>
-    );
-  }
-
   return (
     <div>
       <PageHeader
@@ -444,7 +298,6 @@ export function IssueMedicineClient({
               value={selectedMedId}
               onChange={(e) => {
                 setSelectedMedId(e.target.value);
-                setManualOverride(null);
                 setErrorMsg(null);
               }}
             >
@@ -464,10 +317,7 @@ export function IssueMedicineClient({
               type="number"
               min={1}
               value={quantity}
-              onChange={(e) => {
-                setQuantity(Number(e.target.value) || 0);
-                setManualOverride(null);
-              }}
+              onChange={(e) => setQuantity(Number(e.target.value) || 0)}
             />
           </div>
         </div>
@@ -528,21 +378,21 @@ export function IssueMedicineClient({
                 <table className="w-full border-collapse text-left text-[13.5px]">
                   <thead>
                     <tr className="border-b border-[#D8DEDF] bg-[#F0F2F4] text-[12px] font-medium text-[#68747A]">
-                      <th className="px-4 py-3">Take from batch</th>
+                      <th className="px-4 py-3">FEFO batch (oldest expiry first)</th>
                       <th className="px-4 py-3">Expiry</th>
                       <th className="px-4 py-3">Rack</th>
                       <th className="px-4 py-3">Take</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E6EAEB]">
-                    {activeAllocations.length === 0 ? (
+                    {allocations.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="px-4 py-4 text-[#68747A]">
                           No unblocked stock available at this site.
                         </td>
                       </tr>
                     ) : (
-                      activeAllocations.map((a) => (
+                      allocations.map((a) => (
                         <tr key={a.batchId}>
                           <td className="px-4 py-3 text-[#20272B]">
                             {a.batchNumber}
@@ -565,28 +415,10 @@ export function IssueMedicineClient({
               </TableCard>
             )}
 
-            {manualOverride && (
-              <Banner tone="accent-warning">
-                Alternative batch selected. Reason: {manualOverride.reason}
-              </Banner>
-            )}
-
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" disabled={loading || activeAllocations.length === 0}>
+              <Button type="submit" disabled={loading || allocations.length === 0 || shortfall > 0}>
                 Issue {quantity}
               </Button>
-              {userRole === RoleCode.PHARMACIST && batches.length > 1 && (
-                <Button
-                  type="button"
-                  variant="outline-primary"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("OVERRIDE");
-                  }}
-                >
-                  Use another batch
-                </Button>
-              )}
             </div>
           </>
         )}

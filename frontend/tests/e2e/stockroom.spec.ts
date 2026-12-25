@@ -69,6 +69,7 @@ test.describe("StockRoom End-to-End Acceptance Suite", () => {
 
     await expect(page.getByText("A101 (use first)")).toBeVisible();
     await expect(page.getByText("A145")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use another batch" })).toHaveCount(0);
 
     await page.fill("#rx-doctor", "Dr. Verification");
     await page.fill("#rx-reg", "MH-99111");
@@ -100,6 +101,10 @@ test.describe("StockRoom End-to-End Acceptance Suite", () => {
     await expect(
       page.getByText("ORS sachet: 250 is more than the 200 ordered. Change it to save.")
     ).toBeVisible();
+
+    await page.goto("/movement/dispatch");
+    await expect(page.getByText("Automatic FEFO batch allocation")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use another batch" })).toHaveCount(0);
 
     // Transfer Note printable document
     await page.goto("/movement/transfers");

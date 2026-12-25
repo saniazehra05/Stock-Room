@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/primitives";
 import { apiFetch, ClientApiError } from "@/lib/client-api";
 import { formatDateShort } from "@/lib/format";
+import { allocateFefoBatches } from "@/lib/business-rules";
 import {
   ConcurrencyConflictView,
   ConnectionLostView,
@@ -28,7 +29,6 @@ interface WarehouseBatch {
   batchNumber: string;
   expiryDate: string;
   availableQty: number;
-  version: number;
 }
 
 interface StoreOption {
@@ -51,10 +51,8 @@ interface SubmittedRequest {
 
 interface DispatchLine {
   medicineId: string;
-  batchId: string;
   requestedQty: number;
   sendQty: number;
-  overrideReason: string;
 }
 
 export function DispatchClient() {
@@ -72,7 +70,6 @@ export function DispatchClient() {
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [driverName, setDriverName] = useState("");
   const [lines, setLines] = useState<DispatchLine[]>([]);
-  const [showOverridePanel, setShowOverridePanel] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -88,16 +85,11 @@ export function DispatchClient() {
   const [idempotencyKey, setIdempotencyKey] = useState(() => `disp-${Date.now()}`);
 
   const buildDefaultLine = useCallback(
-    (medicineId: string, requestedQty: number, batchList: WarehouseBatch[]): DispatchLine => {
-      const fefoBatch = batchList.find((b) => b.medicineId === medicineId);
-      return {
-        medicineId,
-        batchId: fefoBatch?.batchId || "",
-        requestedQty,
-        sendQty: requestedQty,
-        overrideReason: "",
-      };
-    },
+    (medicineId: string, requestedQty: number): DispatchLine => ({
+      medicineId,
+      requestedQty,
+      sendQty: requestedQty,
+    }),
     []
   );
 
@@ -125,7 +117,7 @@ export function DispatchClient() {
           setToSiteId(req.fromSiteId);
           setLines(
             req.items.map((it) =>
-              buildDefaultLine(it.medicineId, it.requestedQty, res.warehouseBatches)
+              buildDefaultLine(it.medicineId, it.requestedQty)
             )
           );
           return;
@@ -139,8 +131,8 @@ export function DispatchClient() {
         const para = res.medicines.find((m) => m.name.includes("Paracetamol"));
         const ors = res.medicines.find((m) => m.name.includes("ORS"));
         const initial: DispatchLine[] = [];
-        if (para) initial.push(buildDefaultLine(para.id, 200, res.warehouseBatches));
-        if (ors) initial.push(buildDefaultLine(ors.id, 50, res.warehouseBatches));
+        if (para) initial.push(buildDefaultLine(para.id, 200));
+        if (ors) initial.push(buildDefaultLine(ors.id, 50));
         setLines(initial);
       }
     } catch (err) {
@@ -164,14 +156,6 @@ export function DispatchClient() {
       return;
     }
 
-    for (const l of lines) {
-      if (!l.batchId) {
-        const m = medicines.find((x) => x.id === l.medicineId);
-        setErrorMsg(`No available batch at warehouse for ${m?.name || "selected item"}.`);
-        return;
-      }
-    }
-
     setSubmitting(true);
     try {
       const res = await apiFetch<{
@@ -191,11 +175,7 @@ export function DispatchClient() {
           idempotencyKey,
           items: lines.map((l) => ({
             medicineId: l.medicineId,
-            batchId: l.batchId,
-            requestedQty: l.requestedQty,
             sendQty: l.sendQty,
-            overrideReason: l.overrideReason || undefined,
-            expectedVersion: batches.find((b) => b.batchId === l.batchId)?.version,
           })),
         }),
       });
@@ -267,20 +247,11 @@ export function DispatchClient() {
     <div>
       <PageHeader
         title="Send stock on the van"
-        subtitle="Oldest batch is chosen automatically"
+        subtitle="Oldest-expiry stock is allocated automatically"
         actions={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShowOverridePanel((v) => !v)}
-            >
-              {showOverridePanel ? "Hide batch choice" : "Use another batch"}
-            </Button>
-            <Button type="submit" form="dispatch-form" disabled={submitting}>
-              {submitting ? "Dispatching..." : "Dispatch and print note"}
-            </Button>
-          </>
+          <Button type="submit" form="dispatch-form" disabled={submitting}>
+            {submitting ? "Dispatching..." : "Dispatch and print note"}
+          </Button>
         }
       />
 
@@ -306,7 +277,7 @@ export function DispatchClient() {
                     setToSiteId(req.fromSiteId);
                     setLines(
                       req.items.map((it) =>
-                        buildDefaultLine(it.medicineId, it.requestedQty, batches)
+                        buildDefaultLine(it.medicineId, it.requestedQty)
                       )
                     );
                   }
@@ -364,8 +335,7 @@ export function DispatchClient() {
                   <th className="px-4 py-3">Medicine</th>
                   <th className="px-4 py-3 w-32">Store asked for</th>
                   <th className="px-4 py-3 w-32">Send</th>
-                  <th className="px-4 py-3">Batch</th>
-                  <th className="px-4 py-3">Expiry</th>
+                  <th className="px-4 py-3">Automatic FEFO batch allocation</th>
                   <th className="px-4 py-3 w-12"></th>
                 </tr>
               </thead>
@@ -374,14 +344,17 @@ export function DispatchClient() {
                   const medBatches = batches.filter(
                     (b) => b.medicineId === line.medicineId
                   );
-                  const selectedBatch =
-                    medBatches.find((b) => b.batchId === line.batchId) ||
-                    medBatches[0];
-                  const earliestBatch = medBatches[0];
-                  const isOverridden =
-                    selectedBatch &&
-                    earliestBatch &&
-                    selectedBatch.batchId !== earliestBatch.batchId;
+                  const allocation = allocateFefoBatches(
+                    medBatches.map((batch) => ({
+                      batchId: batch.batchId,
+                      batchNumber: batch.batchNumber,
+                      expiryDate: new Date(batch.expiryDate),
+                      rackCode: null,
+                      availableQty: batch.availableQty,
+                      returnBlocked: false,
+                    })),
+                    line.sendQty
+                  );
 
                   return (
                     <React.Fragment key={idx}>
@@ -393,8 +366,7 @@ export function DispatchClient() {
                               const next = [...lines];
                               next[idx] = buildDefaultLine(
                                 e.target.value,
-                                line.sendQty,
-                                batches
+                                line.sendQty
                               );
                               setLines(next);
                             }}
@@ -425,29 +397,23 @@ export function DispatchClient() {
                           />
                         </td>
                         <td className="px-4 py-2.5">
-                          {showOverridePanel ? (
-                            <Select
-                              value={selectedBatch?.batchId || ""}
-                              onChange={(e) => {
-                                const next = [...lines];
-                                next[idx].batchId = e.target.value;
-                                setLines(next);
-                              }}
-                            >
-                              {medBatches.map((b) => (
-                                <option key={b.batchId} value={b.batchId}>
-                                  {b.batchNumber} ({b.availableQty} avail)
-                                </option>
+                          {allocation.allocations.length > 0 ? (
+                            <div>
+                              {allocation.allocations.map((batch) => (
+                                <div key={batch.batchId}>
+                                  {batch.batchNumber} · {batch.takeQty} units ·{" "}
+                                  {formatDateShort(batch.expiryDate.toISOString())}
+                                </div>
                               ))}
-                            </Select>
+                              {allocation.shortfall > 0 && (
+                                <div className="text-[#B33D3D]">
+                                  Short by {allocation.shortfall}
+                                </div>
+                              )}
+                            </div>
                           ) : (
-                            <span>{selectedBatch?.batchNumber || "No stock"}</span>
+                            <span>No available stock</span>
                           )}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          {selectedBatch
-                            ? formatDateShort(selectedBatch.expiryDate)
-                            : "—"}
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <button
@@ -462,22 +428,6 @@ export function DispatchClient() {
                           </button>
                         </td>
                       </tr>
-                      {isOverridden && (
-                        <tr className="bg-[#FDF3D7]/50">
-                          <td colSpan={6} className="px-4 py-2">
-                            <Input
-                              value={line.overrideReason}
-                              onChange={(e) => {
-                                const next = [...lines];
-                                next[idx].overrideReason = e.target.value;
-                                setLines(next);
-                              }}
-                              placeholder={`Reason required for overriding earliest batch ${earliestBatch?.batchNumber}`}
-                              required
-                            />
-                          </td>
-                        </tr>
-                      )}
                     </React.Fragment>
                   );
                 })}
@@ -492,7 +442,7 @@ export function DispatchClient() {
             onClick={() => {
               const m = medicines[0];
               if (!m) return;
-              setLines([...lines, buildDefaultLine(m.id, 10, batches)]);
+              setLines([...lines, buildDefaultLine(m.id, 10)]);
               setIdempotencyKey(`disp-${Date.now()}`);
             }}
           >
