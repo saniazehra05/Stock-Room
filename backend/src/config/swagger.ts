@@ -25,6 +25,7 @@ type ApiParameter = {
 
 type OperationOptions = {
   public?: boolean;
+  description?: string;
   successStatus?: number;
   successDescription?: string;
   parameters?: ApiParameter[];
@@ -58,6 +59,7 @@ const operation = (
 ) => ({
   tags: [tag],
   summary,
+  ...(options.description ? { description: options.description } : {}),
   ...(options.public ? { security: [] } : {}),
   ...(options.parameters ? { parameters: options.parameters } : {}),
   ...(options.requestBody ? { requestBody: options.requestBody } : {}),
@@ -217,9 +219,12 @@ const userPath = {
 const importPath = {
   get: operation("Imports", "List import jobs"),
   post: operation("Imports", "Upload an import file or commit a validated import", {
+    description:
+      "GK exports with QTY_WH and QTY_S01-QTY_S06 are checked for mapped sites, integer nonnegative quantities, duplicate catalog data, and valid unexpired stock batches. Commit creates new catalog items, synthetic opening-stock batches, site balances, and auditable stock movements. Existing records are preserved; invalid rows remain held for review.",
     requestBody: multipartRequestBody,
     extraResponses: {
       "201": { description: "Import file was accepted and processed." },
+      "409": apiErrorResponse("Mapped sites are missing or data changed after the file was checked."),
       "413": apiErrorResponse("Import file exceeds the 10 MB limit."),
     },
   }),

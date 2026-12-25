@@ -78,6 +78,8 @@ export function ImportClient() {
       const res = await apiFetch<{
         job: CheckedImportJob;
         createdCount: number;
+        createdBatchCount: number;
+        createdBalanceCount: number;
         skippedDuplicates: number;
       }>("/api/setup/import", {
         method: "POST",
@@ -85,7 +87,7 @@ export function ImportClient() {
       });
       setJob(res.job);
       showToast(
-        `Loaded ${res.createdCount} new items (${res.skippedDuplicates} duplicates skipped).`
+        `Loaded ${res.createdCount} items, ${res.createdBatchCount} batches, and ${res.createdBalanceCount} site balances. ${res.job.rejectedRows} rows remain held for review.`
       );
     } catch (err) {
       setErrorMsg(
@@ -102,7 +104,7 @@ export function ImportClient() {
     <div>
       <PageHeader
         title="Import item list"
-        subtitle="Loading the same file twice creates no duplicates"
+        subtitle="Check the file before adding catalog items or opening stock"
         actions={
           <div className="flex gap-2">
             {job && (
@@ -126,9 +128,15 @@ export function ImportClient() {
 
       <div className="no-print mb-5 max-w-2xl">
         <Banner tone="accent-dark" className="mb-4">
-          This imports medicine catalog details only. Stock quantities, expiry dates,
-          and supplier names are not imported. Missing form and strength are marked
-          Unspecified; placeholder barcodes are omitted.
+          The GK export loads catalog details, expiry dates, and nonnegative whole-unit
+          opening stock using QTY_WH=Satpur warehouse, QTY_S01=College Road,
+          QTY_S02=Nashik Road, and QTY_S03-S06=Stores 3-6. Negative, fractional,
+          blank, duplicate-name/barcode, invalid-expiry, and already-expired stock rows
+          are held for review; quantities are never rounded. Stock batches use clearly
+          marked <code>OPEN-19NOV-&lt;Excel row&gt;</code> references because the file has no batch number.
+          Existing stock and demo history are preserved. Supplier names are linked only
+          when the supplier already exists; new suppliers are not created because the
+          workbook has no addresses.
         </Banner>
         <FieldLabel htmlFor="import-filename">Excel file</FieldLabel>
         <div className="flex flex-wrap items-center gap-2.5">

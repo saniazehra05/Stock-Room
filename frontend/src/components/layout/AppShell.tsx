@@ -351,6 +351,33 @@ export function AppShell({
             )}
             <span className="text-[#68747A]">·</span>
             <span className="font-semibold text-[#20272B]">{roleLabel}</span>
+            <details className="relative ml-2">
+              <summary
+                aria-label="Account menu"
+                className="flex list-none cursor-pointer items-center gap-2 rounded-md border border-[#D8DEDF] px-2.5 py-1.5 hover:bg-[#F5F7F7]"
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0D5045] text-[10px] font-bold text-white">
+                  {initials}
+                </span>
+                <span className="hidden max-w-32 truncate sm:inline">{user.fullName}</span>
+              </summary>
+              <div className="absolute right-0 top-full z-30 mt-2 w-56 rounded-md border border-[#D8DEDF] bg-white p-2 shadow-lg">
+                <div className="border-b border-[#E6EAEB] px-2 pb-2">
+                  <div className="truncate text-[13px] font-semibold text-[#20272B]">
+                    {user.fullName}
+                  </div>
+                  <div className="text-xs text-[#68747A]">{roleLabel}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="mt-2 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-[13px] font-medium text-[#434E54] hover:bg-[#F5F7F7]"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Sign out
+                </button>
+              </div>
+            </details>
           </div>
         </header>
 
