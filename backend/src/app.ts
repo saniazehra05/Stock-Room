@@ -33,11 +33,16 @@ import { apiRateLimit } from "./middleware/rate-limit.middleware";
 
 const app = express();
 const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
-const trustedProxy = process.env.TRUST_PROXY;
+const trustedProxy = process.env.TRUST_PROXY?.trim();
 
 app.disable("x-powered-by");
-if (trustedProxy) {
-  app.set("trust proxy", trustedProxy === "true" ? 1 : trustedProxy);
+if (trustedProxy?.toLowerCase() === "true") {
+  app.set("trust proxy", 1);
+} else if (trustedProxy && trustedProxy.toLowerCase() !== "false") {
+  const hopCount = /^\d+$/.test(trustedProxy) ? Number(trustedProxy) : trustedProxy;
+  app.set("trust proxy", hopCount);
+} else if (!trustedProxy && process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
 }
 app.use(
   helmet({
