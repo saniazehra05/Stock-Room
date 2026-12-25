@@ -125,6 +125,11 @@ export function ImportClient() {
       />
 
       <div className="no-print mb-5 max-w-2xl">
+        <Banner tone="accent-dark" className="mb-4">
+          This imports medicine catalog details only. Stock quantities, expiry dates,
+          and supplier names are not imported. Missing form and strength are marked
+          Unspecified; placeholder barcodes are omitted.
+        </Banner>
         <FieldLabel htmlFor="import-filename">Excel file</FieldLabel>
         <div className="flex flex-wrap items-center gap-2.5">
           <Input

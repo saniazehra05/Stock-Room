@@ -9,21 +9,11 @@ import type { Request, Response } from "express";
 import { prisma } from "../config/database";
 import { ApiError } from "../errors/api-error";
 import { writeAuditLog } from "../lib/audit";
-
-interface ParsedRow {
-  rowNumber: number;
-  name: string;
-  genericName: string;
-  form: string;
-  strength: string;
-  packName: string;
-  unitsInPack: number;
-  barcode: string;
-  scheduleRaw: string;
-  expiryRaw: string;
-  costRaw: string;
-  supplierRaw: string;
-}
+import {
+  calculateImportCosts,
+  mapImportRows,
+  type ParsedRow,
+} from "../lib/item-import-mapping";
 
 function parseCsv(text: string): Record<string, string>[] {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -59,23 +49,6 @@ function parseCsv(text: string): Record<string, string>[] {
   });
 }
 
-function mapRows(records: Record<string, string>[]): ParsedRow[] {
-  return records.map((record, index) => ({
-    rowNumber: index + 1,
-    name: record.medicine || record.name || record.item || "",
-    genericName: record.generic || record["generic name"] || record.generic_name || "",
-    form: record.form || "Tablet",
-    strength: record.strength || "",
-    packName: record.pack || record["pack name"] || record.pack_name || "Strip of 10",
-    unitsInPack: Number(record.units || record["units in pack"] || record.units_in_pack || 10) || 10,
-    barcode: record.barcode || "",
-    scheduleRaw: record.schedule || "",
-    expiryRaw: record.expiry || record["expiry date"] || "",
-    costRaw: record.cost || record["unit cost"] || "",
-    supplierRaw: record.supplier || "",
-  }));
-}
-
 function normalizeSchedule(raw: string): {
   schedule: ScheduleType;
   correctedNote: string | null;
@@ -97,34 +70,9 @@ function normalizeSchedule(raw: string): {
   };
 }
 
-function normalizeExpiry(raw: string): { correctedNote: string | null } {
-  const value = raw.trim();
-  const monthMatch = value.match(/^([A-Za-z]{3})-(\d{4})$/);
-  if (monthMatch) {
-    const month = monthMatch[1].toLowerCase();
-    const monthDays: Record<string, number> = {
-      jan: 31, feb: 28, mar: 31, apr: 30, may: 31, jun: 30,
-      jul: 31, aug: 31, sep: 30, oct: 31, nov: 30, dec: 31,
-    };
-    const days = monthDays[month];
-    if (days) return { correctedNote: `${value} → ${days} ${monthMatch[1]} ${monthMatch[2]}.` };
-  }
-  const shortMatch = value.match(/^(\d{2})\/(\d{2})$/);
-  if (shortMatch) {
-    const monthIndex = Number(shortMatch[1]);
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    if (monthIndex >= 1 && monthIndex <= 12) {
-      const month = months[monthIndex - 1];
-      const days = new Date(Date.UTC(Number(`20${shortMatch[2]}`), monthIndex, 0)).getUTCDate();
-      return { correctedNote: `${value} → ${days} ${month} 20${shortMatch[2]}.` };
-    }
-  }
-  return { correctedNote: null };
-}
-
 async function parseUpload(file: Express.Multer.File): Promise<ParsedRow[]> {
   const extension = file.originalname.toLowerCase().split(".").pop();
-  if (extension === "csv") return mapRows(parseCsv(file.buffer.toString("utf8")));
+  if (extension === "csv") return mapImportRows(parseCsv(file.buffer.toString("utf8")));
   if (extension !== "xlsx") {
     throw new ApiError(400, "INVALID_FILE", "Only .xlsx and .csv files are supported.");
   }
@@ -147,7 +95,7 @@ async function parseUpload(file: Express.Multer.File): Promise<ParsedRow[]> {
       });
       if (Object.values(record).some(Boolean)) records.push(record);
     });
-    return mapRows(records);
+    return mapImportRows(records);
   } catch (error) {
     if (error instanceof ApiError) throw error;
     throw new ApiError(400, "INVALID_FILE", "The spreadsheet could not be read.");
@@ -202,21 +150,23 @@ export async function process(req: Request, res: Response): Promise<void> {
           continue;
         }
         const { schedule } = normalizeSchedule(data.scheduleRaw);
-        const unitCost = Number(data.costRaw) || 0;
+        const unitsInPack = data.unitsInPack || 1;
+        const costs = calculateImportCosts(data.costRaw, unitsInPack, data.costIsPerPack);
         await tx.medicine.create({
           data: {
             name: data.name,
             genericName: data.genericName || null,
-            form: data.form || "Tablet",
+            manufacturer: data.manufacturer || null,
+            form: data.form || "Unspecified",
             strength: data.strength || "Standard",
             schedule,
-            unitCost,
+            unitCost: costs.unitCost,
             packSizes: {
               create: [{
                 packName: data.packName || "Strip of 10",
-                unitsInPack: data.unitsInPack || 10,
+                unitsInPack,
                 barcode: data.barcode || null,
-                defaultCostPerPack: unitCost * (data.unitsInPack || 10),
+                defaultCostPerPack: costs.defaultCostPerPack,
               }],
             },
           },
@@ -283,11 +233,14 @@ export async function process(req: Request, res: Response): Promise<void> {
     seenNames.add(nameKey);
     if (barcode) seenBarcodes.add(barcode);
     const schedule = normalizeSchedule(row.scheduleRaw);
-    const expiry = normalizeExpiry(row.expiryRaw);
-    const corrections = [schedule.correctedNote, expiry.correctedNote].filter(Boolean);
+    const corrections = [schedule.correctedNote].filter(Boolean);
     const notes = [
       !row.costRaw.trim() ? "Cost is blank." : null,
       !row.genericName.trim() ? "Generic name is blank." : null,
+      row.form === "Unspecified" && row.strength === "Unspecified"
+        ? "Form and strength are not in the file; saved as Unspecified."
+        : null,
+      row.barcodeWasPlaceholder ? "Placeholder barcode omitted." : null,
       schedule.checkNote,
     ].filter((note): note is string => Boolean(note));
     const corrected = corrections.length > 0 || notes.length > 0;
